@@ -205,10 +205,13 @@ class EpicAgent:
 
     async def _check_orders(self):
         await self._sync_order_history()
-        self._namespaces = self._namespaces or [order.namespace for order in self._orders]
+        # Namespace alone is not ownership: DLC/add-ons and other offers can
+        # share a product namespace. Only an exact offerId match proves the
+        # weekly promotion itself was claimed.
+        claimed_offer_ids = {order.offerId for order in self._orders}
         all_promotions = await get_promotions()
-        claimed_promotions = [p for p in all_promotions if p.namespace in self._namespaces]
-        self._promotions = [p for p in all_promotions if p.namespace not in self._namespaces]
+        claimed_promotions = [p for p in all_promotions if p.id in claimed_offer_ids]
+        self._promotions = [p for p in all_promotions if p.id not in claimed_offer_ids]
 
         for promotion in claimed_promotions:
             logger.success(
@@ -546,13 +549,11 @@ class EpicGames:
             ("THANKS FOR YOUR ORDER", "ORDER NUMBER"),
             ("THANKS FOR YOUR ORDER", "READY TO INSTALL YOUR PRODUCT"),
         ]
-        page_claim_markers = [
-            "ORDER CONFIRMED",
-            "IN LIBRARY",
-            "IN YOUR LIBRARY",
-            "VIEW IN LIBRARY",
-            "GO TO LIBRARY",
-        ]
+        # Do not scan the whole page for library markers: recommendations and
+        # other owned titles on the page caused false "already claimed"
+        # results. Library state must come from the purchase button itself
+        # (checked above) or from order history.
+        page_claim_markers = ["ORDER CONFIRMED"]
 
         for marker in button_claim_markers:
             if marker in button_text:
@@ -1230,7 +1231,7 @@ class EpicGames:
                 if order.orderType != "PURCHASE":
                     continue
                 for item in order.items:
-                    if item.namespace == promotion.namespace or item.offerId == promotion.id:
+                    if item.offerId == promotion.id:
                         logger.success(
                             "Promotion found in order history - title='{}' namespace='{}' offer='{}'",
                             promotion.title,
@@ -1511,14 +1512,14 @@ class EpicGames:
         has_pending_cart_items = False
         instant_claimed = 0
         failed_urls: List[str] = []
+        # Strict ownership markers only. UNAVAILABLE / COMING SOON appear on
+        # unclaimed product pages (other editions, platforms, DLC) and must
+        # never be read as ownership.
         owned_markers = [
             "IN LIBRARY",
             "OWNED",
             "ALREADY OWNED",
-            "UNAVAILABLE",
-            "COMING SOON",
             "IN YOUR LIBRARY",
-            "OWN THIS GAME",
         ]
 
         for promotion in promotions:
@@ -1554,15 +1555,22 @@ class EpicGames:
             # 2. 如果没找到主按钮，尝试找“库中”状态
             try:
                 if not await purchase_btn.is_visible(timeout=5000):
-                    # 再次检查是否在库中 (有时按钮不叫 purchase-cta，而是简单的 disabled button)
-                    all_text = (await page.locator("body").text_content() or "").upper()
-                    if any(marker in all_text for marker in owned_markers):
+                    # A missing purchase button is NOT proof of ownership.
+                    # Whole-page text scans false-positived on markers from
+                    # other content (Bread and Fred, 2026-11-27). Only an
+                    # exact order-history match may skip the claim; anything
+                    # else is a failure so the run reports it instead of
+                    # silently succeeding.
+                    if await self._is_promotion_in_order_history(promotion):
                         logger.success(
-                            "Game already claimed / already in library (page text scan) - "
+                            "Game already claimed (verified in order history) - "
                             f"title='{game_title}' url='{url}'"
                         )
                         continue
-                    logger.warning(f"Could not find any purchase button - {url=}")
+                    logger.warning(
+                        f"Could not find any purchase button and game is not in "
+                        f"order history - title='{game_title}' {url=}"
+                    )
                     await self._capture_purchase_debug(page, "button_missing", url)
                     failed_urls.append(url)
                     continue
@@ -1581,16 +1589,25 @@ class EpicGames:
             # 4. 黑名单检查：只有这些情况绝对不能点
             # 如果是 'IN LIBRARY', 'OWNED', 'UNAVAILABLE', 'COMING SOON' -> 跳过
             if disabled is not None or aria_disabled == "true":
-                logger.success(
-                    "Game already claimed / unavailable (purchase button disabled) - "
+                # Disabled can mean region/device/age restrictions, not
+                # ownership. Verify against order history before skipping.
+                if await self._is_promotion_in_order_history(promotion):
+                    logger.success(
+                        "Game already claimed (verified in order history) - "
+                        f"title='{game_title}' url='{url}'"
+                    )
+                    continue
+                logger.warning(
+                    "Purchase button disabled and game is not in order history - "
                     f"title='{game_title}' text='{btn_text}' url='{url}'"
                 )
                 await self._capture_purchase_debug(page, "button_disabled", url)
+                failed_urls.append(url)
                 continue
 
-            if any(marker in btn_text_upper for marker in owned_markers) or any(
-                marker in container_text_upper for marker in owned_markers
-            ):
+            # Only the purchase button's own text proves ownership; the
+            # surrounding container can mention other owned content.
+            if any(marker in btn_text_upper for marker in owned_markers):
                 logger.success(
                     f"Game already claimed / already in library - title='{game_title}' text='{btn_text}' url='{url}'"
                 )

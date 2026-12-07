@@ -1578,11 +1578,10 @@ class EpicGames:
                 pass
 
             # 3. 获取按钮上下文
-            btn_text, container_text, disabled, aria_disabled = (
+            btn_text, _container_text, disabled, aria_disabled = (
                 await self._log_purchase_button_context(page, purchase_btn, url)
             )
             btn_text_upper = btn_text.upper()
-            container_text_upper = container_text.upper()
 
             logger.debug(f"👉 Found Button: '{btn_text}'")
 

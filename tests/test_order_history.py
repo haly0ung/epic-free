@@ -121,3 +121,41 @@ async def test_history_used_for_initial_filter_and_checkout_verification(monkeyp
     )
     assert await EpicGames(page)._is_promotion_in_order_history(game)
     assert fetch.await_count == 2
+
+
+async def test_same_namespace_different_offer_is_not_claimed(monkeypatch):
+    """Regression: namespace-only matching skipped unclaimed weekly games."""
+    from epic_free.epic import store
+
+    fetch = AsyncMock(return_value=PAYLOAD)
+    monkeypatch.setattr(store, "_fetch_order_history", fetch)
+    game = PromotionGame(
+        title="Other Game",
+        id="offer-2",
+        namespace=NAMESPACE,
+        description="",
+        offerType="BASE_GAME",
+        url="https://store.epicgames.com/en-US/p/other",
+    )
+    assert not await EpicGames(SimpleNamespace())._is_promotion_in_order_history(game)
+
+
+async def test_check_orders_filters_by_offer_id_not_namespace(monkeypatch):
+    from epic_free.epic import store
+
+    monkeypatch.setattr(store, "_fetch_order_history", AsyncMock(return_value=PAYLOAD))
+    claimed = PromotionGame(
+        title="Game", id="offer-1", namespace=NAMESPACE, description="",
+        offerType="BASE_GAME", url="https://store.epicgames.com/en-US/p/game",
+    )
+    unclaimed_same_namespace = PromotionGame(
+        title="Other", id="offer-2", namespace=NAMESPACE, description="",
+        offerType="BASE_GAME", url="https://store.epicgames.com/en-US/p/other",
+    )
+    monkeypatch.setattr(
+        store, "get_promotions",
+        AsyncMock(return_value=[claimed, unclaimed_same_namespace]),
+    )
+    agent = EpicAgent(SimpleNamespace())
+    await agent._check_orders()
+    assert agent._promotions == [unclaimed_same_namespace]

@@ -145,15 +145,24 @@ async def test_check_orders_filters_by_offer_id_not_namespace(monkeypatch):
 
     monkeypatch.setattr(store, "_fetch_order_history", AsyncMock(return_value=PAYLOAD))
     claimed = PromotionGame(
-        title="Game", id="offer-1", namespace=NAMESPACE, description="",
-        offerType="BASE_GAME", url="https://store.epicgames.com/en-US/p/game",
+        title="Game",
+        id="offer-1",
+        namespace=NAMESPACE,
+        description="",
+        offerType="BASE_GAME",
+        url="https://store.epicgames.com/en-US/p/game",
     )
     unclaimed_same_namespace = PromotionGame(
-        title="Other", id="offer-2", namespace=NAMESPACE, description="",
-        offerType="BASE_GAME", url="https://store.epicgames.com/en-US/p/other",
+        title="Other",
+        id="offer-2",
+        namespace=NAMESPACE,
+        description="",
+        offerType="BASE_GAME",
+        url="https://store.epicgames.com/en-US/p/other",
     )
     monkeypatch.setattr(
-        store, "get_promotions",
+        store,
+        "get_promotions",
         AsyncMock(return_value=[claimed, unclaimed_same_namespace]),
     )
     agent = EpicAgent(SimpleNamespace())
